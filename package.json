@@ -1,20 +1,31 @@
 {
   "name": "@hfrancisla/pi-ask-user",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "description": "Lean, RPC-compatible ask_user_question extension for Pi",
-  "pi": { "extensions": ["./index.ts"] },
-  "engines": { "node": ">=22.19.0" },
+  "description": "Single-question input tool for Pi with free-text, single-select and multi-select TUI support",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
   "peerDependenciesMeta": {
-    "@earendil-works/pi-coding-agent": { "optional": true },
-    "@earendil-works/pi-tui": { "optional": true },
-    "typebox": { "optional": true }
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    },
+    "typebox": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.3.0",
@@ -26,6 +37,35 @@
   "scripts": {
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm test"
+    "verify": "npm run typecheck && npm test",
+    "prepack": "npm run verify"
+  },
+  "license": "MIT",
+  "author": "Francisla.H <hfrancisla@gmail.com>",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "ask-user",
+    "interactive",
+    "tui"
+  ],
+  "files": [
+    "index.ts",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HFrancisla/pi-ask-user.git"
+  },
+  "homepage": "https://github.com/HFrancisla/pi-ask-user#readme",
+  "bugs": {
+    "url": "https://github.com/HFrancisla/pi-ask-user/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
