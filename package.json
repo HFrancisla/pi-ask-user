@@ -1,6 +1,6 @@
 {
   "name": "@hfrancisla/pi-ask-user",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Single-question input tool for Pi with free-text, single-select and multi-select TUI support",
   "pi": {
