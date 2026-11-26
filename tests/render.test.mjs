@@ -66,11 +66,6 @@ test("result shows unavailable and invalid states", () => {
   assert.match(renderResult({ status: "invalid", question: "Q?", mode: "text", answers: [] }), /Invalid/);
 });
 
-test("old session results without details still show original model-facing text", () => {
-  const { renderResult } = setup();
-  assert.match(renderResult(undefined, 'User answered: ["SQLite"]'), /SQLite/);
-});
-
 test("terminal control bytes are not rendered from user or model question", () => {
   const { renderCall, renderResult } = setup();
   const output = renderCall({ question: "Bad\x1b[2J\nQuestion", options: ["A", "B"] }, true);

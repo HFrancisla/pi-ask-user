@@ -6,7 +6,7 @@ import { loadExtensions } from "../node_modules/@earendil-works/pi-coding-agent/
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-test("Pi 1.3 real loader discovers package manifest and registers exactly one tool", async () => {
+test("current Pi loader discovers package manifest and registers exactly one tool", async () => {
   const loaded = await loadExtensions([root], root);
   assert.deepEqual(loaded.errors, []);
   assert.equal(loaded.extensions.length, 1);
@@ -40,8 +40,5 @@ test("loaded Pi extension can execute with SDK's actual registered definition", 
     options: ["A", "B"]
   }, undefined, undefined, ctx);
   assert.equal(response.details.status, "answered");
-  assert.equal(response.details.cancelled, false);
-  assert.deepEqual(response.details.answers, [
-    { questionIndex: 0, question: "Which?", kind: "option", answer: "B" }
-  ]);
+  assert.deepEqual(response.details.answers, ["B"]);
 });

@@ -5,21 +5,11 @@ import { Input, Key, Text, decodeKittyPrintable, matchesKey, truncateToWidth, vi
 export type AskStatus = "answered" | "cancelled" | "unavailable" | "invalid";
 export type AskMode = "text" | "single" | "multi";
 
-/** Compatible with pi-cc-extensions' ask_user_question result renderer. */
-export interface AskAnswer {
-  questionIndex: number;
-  question: string;
-  kind: "option" | "custom" | "multi";
-  answer: string | null;
-  selected?: string[];
-}
-
 export interface AskDetails {
   status: AskStatus;
-  cancelled: boolean;
   question: string;
   mode: AskMode;
-  answers: AskAnswer[];
+  answers: string[];
   reason?: string;
 }
 
@@ -54,8 +44,7 @@ function makeResult(
   question: string,
   mode: AskMode,
   answers: string[] = [],
-  reason?: string,
-  kind?: AskAnswer["kind"]
+  reason?: string
 ): AskResult {
   let text: string;
   if (status === "answered") {
@@ -67,20 +56,10 @@ function makeResult(
   } else {
     text = "Invalid question arguments: " + (reason ?? "unknown");
   }
-  // Keep the model-facing content short. Only details use the CC/Juicesharp-style
-  // one-answer-object-per-question contract (one question per tool call here).
-  const answerKind = kind ?? (mode === "multi" ? "multi" : mode === "text" ? "custom" : "option");
-  const structuredAnswers: AskAnswer[] = status === "answered" && answers.length > 0 ? [{
-    questionIndex: 0,
-    question,
-    kind: answerKind,
-    answer: answerKind === "multi" ? null : answers[0],
-    ...(answerKind === "multi" ? { selected: [...answers] } : {})
-  }] : [];
   return {
     content: [{ type: "text", text }],
     details: {
-      status, cancelled: status !== "answered", question, mode, answers: structuredAnswers,
+      status, question, mode, answers,
       ...(reason ? { reason } : {})
     },
     ...(status === "invalid" ? { isError: true } : {})
@@ -138,6 +117,16 @@ function isTextInput(data: string): boolean {
     || decodeKittyPrintable(data) !== undefined;
 }
 
+function keyHint(key: string | undefined): string {
+  if (!key) return "";
+  if (key === "up") return "↑";
+  if (key === "down") return "↓";
+  if (key === "enter") return "Enter";
+  if (key === "escape") return "Esc";
+  if (key === "space") return "Space";
+  return key;
+}
+
 /**
  * A single Pi custom dialog for both single and multi-choice questions.
  * SDK Input provides cursor movement, Unicode and paste handling.
@@ -155,7 +144,7 @@ async function askChoiceTui(
   signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const selection = await ctx.ui.custom<ChoiceSelection | undefined>((tui, theme, _keys, done) => {
+    const selection = await ctx.ui.custom<ChoiceSelection | undefined>((tui, theme, keybindings, done) => {
       const checked = new Set<number>();
       const input = new Input({
         prompt: "",
@@ -170,6 +159,13 @@ async function askChoiceTui(
       let cachedWidth = -1;
       let cachedLines: string[] | undefined;
       const otherIndex = options.length;
+      const upHint = keyHint(keybindings.getKeys("tui.select.up")[0]);
+      const downHint = keyHint(keybindings.getKeys("tui.select.down")[0]);
+      const moveHint = upHint && downHint
+        ? (upHint === "↑" && downHint === "↓" ? "↑↓ 移动" : `${upHint}/${downHint} 移动`)
+        : "移动";
+      const confirmHint = keyHint(keybindings.getKeys("tui.select.confirm")[0]);
+      const inputSubmitHint = keyHint(keybindings.getKeys("tui.input.submit")[0]);
 
       const finish = (value: ChoiceSelection | undefined) => {
         if (finished) return;
@@ -199,7 +195,6 @@ async function askChoiceTui(
         refresh();
       };
 
-      input.onSubmit = () => submit(); // Enter also submits directly from inline input.
       return {
         render(width: number) {
           if (cachedWidth === width && cachedLines) return cachedLines;
@@ -242,10 +237,10 @@ async function askChoiceTui(
           }
           lines.push("");
           push(theme.fg("dim", editing
-            ? "↑↓ 移动  Enter 提交"
+            ? `${moveHint}  ${inputSubmitHint ? inputSubmitHint + " " : ""}提交`
             : mode === "multi"
-              ? "↑↓ 移动  Space 勾选  Enter 提交"
-              : "↑↓ 移动  Enter 选择"));
+              ? `${moveHint}  Space 勾选  ${confirmHint ? confirmHint + " " : ""}提交`
+              : `${moveHint}  ${confirmHint ? confirmHint + " " : ""}选择`));
           push(theme.fg("accent", "─".repeat(w)));
 
           cachedWidth = width;
@@ -258,9 +253,11 @@ async function askChoiceTui(
         },
         handleInput(data: string) {
           if (finished) return;
-          if (matchesKey(data, Key.escape)) { finish(undefined); return; }
-          if (matchesKey(data, Key.up) || matchesKey(data, Key.down)) {
-            const next = matchesKey(data, Key.up)
+          if (keybindings.matches(data, "tui.select.cancel")) { finish(undefined); return; }
+          const moveUp = keybindings.matches(data, "tui.select.up");
+          const moveDown = keybindings.matches(data, "tui.select.down");
+          if (moveUp || moveDown) {
+            const next = moveUp
               ? Math.max(0, cursor - 1)
               : Math.min(otherIndex, cursor + 1);
             if (next !== cursor) {
@@ -279,21 +276,25 @@ async function askChoiceTui(
             return;
           }
           if (editing) {
+            if (keybindings.matches(data, "tui.input.submit")) {
+              submit();
+              return;
+            }
             input.handleInput(data);
             refresh();
+            return;
+          }
+          if (keybindings.matches(data, "tui.select.confirm")) {
+            if (mode === "single" && cursor < otherIndex) finish({ indices: [cursor] });
+            else if (values().indices.length || values().custom) submit();
+            else if (cursor === otherIndex) beginEditing();
+            else refresh();
             return;
           }
           if (cursor === otherIndex && !matchesKey(data, Key.space) &&
             (isTextInput(data) || (input.getValue() && matchesKey(data, Key.backspace)))) {
             // Hand off the very first character instead of requiring Enter to start typing.
             beginEditing(data);
-            return;
-          }
-          if (matchesKey(data, Key.enter)) {
-            if (mode === "single" && cursor < otherIndex) finish({ indices: [cursor] });
-            else if (values().indices.length || values().custom) submit();
-            else if (cursor === otherIndex) beginEditing();
-            else refresh();
             return;
           }
           if (matchesKey(data, Key.space)) {
@@ -317,8 +318,7 @@ async function askChoiceTui(
       ? [selection.custom]
       : selection.indices.map(index => options[index]);
     if (!answers.length) return makeResult("cancelled", question, mode, [], "empty_or_dismissed");
-    return makeResult("answered", question, mode, answers, undefined,
-      mode === "single" && selection.custom ? "custom" : undefined);
+    return makeResult("answered", question, mode, answers);
   } finally {
     signal?.removeEventListener("abort", onAbort);
     dismiss = undefined;
@@ -359,8 +359,7 @@ async function askViaUI(
     }
     if (signal?.aborted || answer === undefined || !answer.trim())
       return makeResult("cancelled", question, mode, [], signal?.aborted ? "aborted" : "empty_or_dismissed");
-    return makeResult("answered", question, mode, [answer.trim()], undefined,
-      selected === OTHER ? "custom" : "option");
+    return makeResult("answered", question, mode, [answer.trim()]);
   }
 
   // Fallback for RPC/ACP and minimal hosts without a custom TUI.
@@ -399,41 +398,6 @@ async function askViaUI(
 }
 
 /**
- * Pi's executionMode=sequential serializes tool calls inside the same agent.
- * This extra lock protects direct API calls and extension reuse in test hosts.
- * An aborted queued call releases its slot without opening a new dialog.
- */
-function createUILock() {
-  let tail: Promise<void> = Promise.resolve();
-
-  return async function run<T>(action: () => Promise<T>, signal: AbortSignal | undefined, onAbort: () => T): Promise<T> {
-    let release!: () => void;
-    const ticket = new Promise<void>(resolve => { release = resolve; });
-    const previous = tail;
-    tail = previous.then(() => ticket, () => ticket);
-    try {
-      if (signal?.aborted) return onAbort();
-      if (!signal) {
-        await previous;
-      } else {
-        await new Promise<void>(resolve => {
-          const onDone = () => {
-            signal.removeEventListener("abort", onDone);
-            resolve();
-          };
-          signal.addEventListener("abort", onDone, { once: true });
-          void previous.then(onDone, onDone);
-        });
-      }
-      if (signal?.aborted) return onAbort();
-      return await action();
-    } finally {
-      release();
-    }
-  };
-}
-
-/**
  * Transcript rendering is intentionally separate from the model-facing result.
  * Without explicit renderers, another UI plugin may present the tool payload as
  * generic JSON or attempt to interpret it as a different question-tool schema.
@@ -446,17 +410,12 @@ function safeDisplay(input: unknown): string {
     .trim();
 }
 
-function renderAnswer(details: AskDetails | undefined): string | undefined {
-  if (!details) return undefined;
+function renderAnswer(details: AskDetails): string {
   switch (details.status) {
     case "answered": {
-      // Accept both the new structured format and legacy string[] session history.
-      const values = (details.answers as Array<AskAnswer | string>).flatMap(answer => {
-        if (typeof answer === "string") return [answer];
-        if (answer.kind === "multi") return answer.selected ?? [];
-        return answer.answer ? [answer.answer] : [];
-      });
-      return values.length ? "Selected: " + values.map(safeDisplay).join(", ") : "No answer recorded";
+      return details.answers.length
+        ? "Selected: " + details.answers.map(safeDisplay).join(", ")
+        : "No answer recorded";
     }
     case "cancelled":
       return "Cancelled — no answer selected";
@@ -468,8 +427,6 @@ function renderAnswer(details: AskDetails | undefined): string | undefined {
 }
 
 export default function registerAskUser(pi: ExtensionAPI) {
-  const locked = createUILock();
-
   pi.registerTool({
     name: "ask_user_question",
     label: "Ask User",
@@ -487,15 +444,13 @@ export default function registerAskUser(pi: ExtensionAPI) {
       if (!ctx.hasUI || ctx.mode === "print" || ctx.mode === "json")
         return makeResult("unavailable", question, mode, [], "no_interactive_ui");
 
-      return locked(async () => {
-        try {
-          return await askViaUI(ctx, question, options, mode, signal);
-        } catch {
-          return signal?.aborted
-            ? cancel()
-            : makeResult("unavailable", question, mode, [], "ui_failure");
-        }
-      }, signal, cancel);
+      try {
+        return await askViaUI(ctx, question, options, mode, signal);
+      } catch {
+        return signal?.aborted
+          ? cancel()
+          : makeResult("unavailable", question, mode, [], "ui_failure");
+      }
     },
     renderCall(args, theme, context) {
       const question = safeDisplay(args.question) || "(no question)";
@@ -506,10 +461,8 @@ export default function registerAskUser(pi: ExtensionAPI) {
       return new Text(lines.join("\n"), 0, 0);
     },
     renderResult(result, _options, theme) {
-      const details = result.details as AskDetails | undefined;
-      const fallback = result.content.filter(item => item.type === "text").map(item => item.text).join(" ").trim()
-        || "No result recorded";
-      const text = renderAnswer(details) ?? fallback;
+      const details = result.details as AskDetails;
+      const text = renderAnswer(details);
       const color = details?.status === "answered" ? "success"
         : details?.status === "cancelled" ? "muted" : "warning";
       return new Text(theme.fg(color, text), 0, 0);

@@ -44,16 +44,10 @@ function fixture({
 
 function expectStatus(result, status, answers = []) {
   assert.equal(result.details.status, status);
-  assert.equal(result.details.cancelled, status !== "answered");
   if (status === "answered") {
-    assert.equal(result.details.answers.length, 1, "one question should produce one answer object");
-    const record = result.details.answers[0];
-    assert.equal(record.questionIndex, 0);
-    assert.equal(record.question, result.details.question);
-    assert.ok(["option", "custom", "multi"].includes(record.kind));
-    assert.deepEqual(record.kind === "multi" ? record.selected : [record.answer], answers);
+    assert.deepEqual(result.details.answers, answers);
   } else {
-    assert.deepEqual(result.details.answers, [], "cancelled or invalid question has no answer objects");
+    assert.deepEqual(result.details.answers, []);
   }
   assert.match(result.content[0].text, status === "answered" ? /^User answered:/ : /User |Invalid /);
 }
@@ -89,7 +83,6 @@ test("free-text answer is trimmed; no selector shown", async () => {
   expectStatus(r, "answered", ["PostgreSQL"]);
   assert.equal(r.details.mode, "text");
   assert.equal(r.details.question, "Which DB?");
-  assert.equal(r.details.answers[0].kind, "custom");
   assert.equal(f.calls.select.length, 0);
 });
 
@@ -113,7 +106,6 @@ test("single-choice returns original choice without prefix", async () => {
   const f = fixture({ selects: [1] });
   const result = await f.run({ question: "Choose?", options: ["Redis", "Postgres"] });
   expectStatus(result, "answered", ["Postgres"]);
-  assert.equal(result.details.answers[0].kind, "option");
   assert.equal(f.calls.select[0].options[1], "2. Postgres");
 });
 
@@ -121,7 +113,6 @@ test("single-choice other supports custom text", async () => {
   const f = fixture({ selects: [-1], inputs: [" MongoDB "] });
   const result = await f.run({ question: "Choose?", options: ["Redis", "Postgres"] });
   expectStatus(result, "answered", ["MongoDB"]);
-  assert.equal(result.details.answers[0].kind, "custom");
 });
 
 test("single-choice Escape cancels", async () => {
@@ -164,8 +155,6 @@ test("multi-choice selections preserve option order even if picked in reverse", 
   const f = fixture({ selects: [1, 0, -2] });
   const result = await f.run({ question: "Which?", options: ["A", "B", "C"], multiSelect: true });
   expectStatus(result, "answered", ["A", "B"]);
-  assert.equal(result.details.answers[0].kind, "multi");
-  assert.equal(result.details.answers[0].answer, null);
   assert.equal(f.calls.select.length, 3);
   assert.match(f.calls.select[2].options[0], /^\[x\]/);
 });
@@ -285,57 +274,3 @@ for (const args of [
     assert.equal(f.calls.select.length + f.calls.input.length, 0);
   });
 }
-
-test("two concurrent calls never show overlapping dialogs", async () => {
-  let resolveFirst;
-  let active = 0;
-  let maxActive = 0;
-  let count = 0;
-  const f = fixture({ inputImpl: async () => {
-    active++;
-    maxActive = Math.max(maxActive, active);
-    count++;
-    if (count === 1) await new Promise(resolve => { resolveFirst = resolve; });
-    active--;
-    return "answer";
-  } });
-  const first = f.run({ question: "A?" });
-  await new Promise(resolve => setImmediate(resolve));
-  const second = f.run({ question: "B?" });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(count, 1);
-  resolveFirst();
-  const [a, b] = await Promise.all([first, second]);
-  expectStatus(a, "answered", ["answer"]);
-  expectStatus(b, "answered", ["answer"]);
-  assert.equal(maxActive, 1);
-});
-
-test("aborted queued call resolves before first dialog closes; later requests still proceed", async () => {
-  let resolveFirst;
-  let count = 0;
-  const f = fixture({ inputImpl: async () => {
-    count++;
-    if (count === 1) await new Promise(resolve => { resolveFirst = resolve; });
-    return "ok";
-  } });
-  const first = f.run({ question: "A?" });
-  await new Promise(resolve => setImmediate(resolve));
-  const controller = new AbortController();
-  const second = f.run({ question: "B?" }, controller.signal);
-  controller.abort();
-  const cancelled = await Promise.race([
-    second,
-    new Promise((_resolve, reject) => setTimeout(() => reject(new Error("queued abort did not resolve")), 300))
-  ]);
-  expectStatus(cancelled, "cancelled");
-  assert.equal(count, 1);
-  const third = f.run({ question: "C?" });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(count, 1);
-  resolveFirst();
-  const [a, c] = await Promise.all([first, third]);
-  expectStatus(a, "answered", ["ok"]);
-  expectStatus(c, "answered", ["ok"]);
-  assert.equal(count, 2);
-});

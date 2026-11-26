@@ -17,15 +17,9 @@ function renderTool(question, options, answers, status = "answered") {
   component.updateResult({
     content: [{ type: "text", text: status === "answered" ? "User answered: " + JSON.stringify(answers) : "User cancelled the question." }],
     details: {
-      status, cancelled: status !== "answered", question,
+      status, question,
       mode: answers.length > 1 ? "multi" : "single",
-      answers: status === "answered"
-        ? [{
-            questionIndex: 0, question, kind: answers.length > 1 ? "multi" : "option",
-            answer: answers.length > 1 ? null : answers[0],
-            ...(answers.length > 1 ? { selected: answers } : {})
-          }]
-        : []
+      answers: status === "answered" ? answers : []
     }
   }, false);
   return stripTerminalSequences(component.render(120).join("\n"));

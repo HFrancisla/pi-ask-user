@@ -9,12 +9,33 @@ const SPACE = " ";
 const ENTER = "\r";
 const ESC = "\x1b";
 
+const defaultKeybindings = {
+  matches(data, action) {
+    return {
+      "tui.select.up": UP,
+      "tui.select.down": DOWN,
+      "tui.select.confirm": ENTER,
+      "tui.select.cancel": ESC,
+      "tui.input.submit": ENTER
+    }[action] === data;
+  },
+  getKeys(action) {
+    const key = {
+      "tui.select.up": "up",
+      "tui.select.down": "down",
+      "tui.select.confirm": "enter",
+      "tui.select.cancel": "escape",
+      "tui.input.submit": "enter"
+    }[action];
+    return key ? [key] : [];
+  }
+};
+
 function selectedValues(result) {
-  const record = result.details.answers[0];
-  return record?.kind === "multi" ? record.selected : record?.answer ? [record.answer] : [];
+  return result.details.answers;
 }
 
-function tuiFixture({ inputs = [], keys = [], onOpen, mode = "tui", colorize = false } = {}) {
+function tuiFixture({ inputs = [], keys = [], onOpen, mode = "tui", colorize = false, keybindings = defaultKeybindings } = {}) {
   let tool;
   registerAskUser({ registerTool(t) { tool = t; } });
   let index = 0;
@@ -27,7 +48,7 @@ function tuiFixture({ inputs = [], keys = [], onOpen, mode = "tui", colorize = f
         return new Promise(resolve => {
           const component = factory({ requestRender() {} }, {
             fg: (name, str) => colorize && name === "dim" ? "\x1b[2m" + str + "\x1b[22m" : str
-          }, {}, resolve);
+          }, keybindings, resolve);
           const renderWidths = () => {
             for (const width of [80, 17, 5, 92]) {
               component.invalidate();
@@ -63,8 +84,6 @@ test("multi-choice Space toggles and Enter submits from the current option", asy
   const result = await f.run({ question: "选择语言", options: ["Python", "Rust"], multiSelect: true });
   assert.equal(result.details.status, "answered");
   assert.deepEqual(selectedValues(result), ["Python", "Rust"]);
-  assert.equal(result.details.answers.length, 1);
-  assert.equal(result.details.answers[0].questionIndex, 0);
   assert.equal(f.calls.custom, 1);
   assert.equal(f.calls.native, 0);
   assert.equal(f.calls.input.length, 0);
@@ -289,7 +308,6 @@ test("single-choice option opens one inline picker and returns choice", async ()
   const f = tuiFixture({ keys: [DOWN, ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["PostgreSQL"]);
-  assert.equal(result.details.answers[0].kind, "option");
   assert.equal(f.calls.custom, 1);
   assert.equal(f.calls.native, 0);
 });
@@ -298,37 +316,70 @@ test("single-choice Space on a preset option does nothing; only Enter submits", 
   const f = tuiFixture({ keys: [SPACE, DOWN, SPACE, ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["PostgreSQL"]);
-  assert.equal(result.details.answers[0].kind, "option");
 });
 
 test("single-choice Space on custom row does nothing and does not enter editor", async () => {
   const f = tuiFixture({ keys: [DOWN, DOWN, SPACE, UP, ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["PostgreSQL"]);
-  assert.equal(result.details.answers[0].kind, "option");
 });
 
 test("single-choice editor still accepts literal spaces in custom text", async () => {
   const f = tuiFixture({ keys: [DOWN, DOWN, "Mongo", SPACE, "DB", ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["Mongo DB"]);
-  assert.equal(result.details.answers[0].kind, "custom");
 });
 
-test("single-choice custom answer is typed inline and uses kind=custom", async () => {
+test("single-choice custom answer is typed inline", async () => {
   const f = tuiFixture({ keys: [DOWN, DOWN, "  MongoDB  ", ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["MongoDB"]);
-  assert.equal(result.details.answers[0].kind, "custom");
   assert.equal(f.calls.custom, 1);
   assert.equal(f.calls.input.length, 0);
+});
+
+test("selection and input submission honor Pi keybinding overrides", async () => {
+  const bindings = {
+    matches(data, action) {
+      return {
+        "tui.select.up": "k",
+        "tui.select.down": "j",
+        "tui.select.confirm": "l",
+        "tui.select.cancel": "q",
+        "tui.input.submit": "s"
+      }[action] === data;
+    },
+    getKeys(action) {
+      const key = {
+        "tui.select.up": "k",
+        "tui.select.down": "j",
+        "tui.select.confirm": "l",
+        "tui.select.cancel": "q",
+        "tui.input.submit": "s"
+      }[action];
+      return key ? [key] : [];
+    }
+  };
+
+  const choice = tuiFixture({ keys: ["j", "l"], keybindings: bindings });
+  assert.deepEqual(
+    selectedValues(await choice.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] })),
+    ["PostgreSQL"]
+  );
+  assert.ok(choice.calls.renders.some(({ lines }) =>
+    lines.some(line => line.includes("k/j 移动") && line.includes("l 选择"))));
+
+  const custom = tuiFixture({ keys: ["j", "j", "l", "Rust", "s"], keybindings: bindings });
+  assert.deepEqual(
+    selectedValues(await custom.run({ question: "语言？", options: ["Python", "Go"] })),
+    ["Rust"]
+  );
 });
 
 test("single choice: Up from empty custom editor moves immediately to preceding option", async () => {
   const f = tuiFixture({ keys: [DOWN, DOWN, ENTER, UP, ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["PostgreSQL"]);
-  assert.equal(result.details.answers[0].kind, "option");
   assert.equal(f.calls.custom, 1);
 });
 
@@ -348,7 +399,6 @@ test("single choice: Up always moves away from custom text even when nonempty", 
   const f = tuiFixture({ keys: [DOWN, DOWN, "MongoDB", UP, ENTER] });
   const result = await f.run({ question: "数据库？", options: ["SQLite", "PostgreSQL"] });
   assert.deepEqual(selectedValues(result), ["PostgreSQL"]);
-  assert.equal(result.details.answers[0].kind, "option");
 });
 
 test("inline editor accepts Chinese text and cursor/backspace keys", async () => {

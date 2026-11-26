@@ -10,7 +10,7 @@
 pi install npm:@hfrancisla/pi-ask-user
 ```
 
-重启 Pi 或执行 `/reload`。请先卸载其他注册 `ask_user_question` 的扩展，避免工具名冲突。要求 Node.js >=22.19 和 Pi 1.3 API。
+重启 Pi 或执行 `/reload`。请先卸载其他注册 `ask_user_question` 的扩展，避免工具名冲突。要求 Node.js >=22.19；开发与测试基线为 Pi 1.6.1。
 
 ## 使用
 
@@ -22,7 +22,7 @@ pi install npm:@hfrancisla/pi-ask-user
 - 终端使用 **↑/↓** 移动、**Space** 勾选多选、**Enter** 提交、**Esc** 取消。
 - 选项中始终有「自定义」一行，直接输入即可；自定义答案与预设选项互斥，移回预设选项后可恢复原勾选，草稿仍保留。
 - RPC/ACP 回退到 Pi 原生输入界面；取消、无 UI 和无效参数均有明确状态。
-- 每次工具调用只询问一道题，结果包含便于 UI 渲染的结构化 `details.answers`。
+- 每次工具调用只询问一道题。`details.answers` 直接保存当前答案字符串数组；取消、无交互和参数错误时为空数组。
 
 扩展不会自行调用模型、修改系统提示词或访问网络。交互细节与结果协议见[设计说明](docs/DESIGN.zh-CN.md)。
 
